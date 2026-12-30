@@ -1,0 +1,49 @@
+name: android-vm
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'static | vm | all'
+        required: true
+        default: 'all'
+jobs:
+  research:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: 环境与工具链
+        run: |
+          set -x
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-pip unzip zip curl git qemu-utils tcpdump
+          pip3 install --quiet pyelftools capstone unicorn androguard frida-tools
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo chmod 666 /dev/kvm 2>/dev/null || true
+          ls -l /dev/kvm
+          python3 -c "import elftools,capstone,unicorn;print('toolchain OK')"
+      - name: 拼样本与抽取载荷
+        run: |
+          bash tools/assemble.sh
+          python3 tools/extract.py
+      - name: 静态解密分析
+        if: inputs.mode != 'vm'
+        run: |
+          python3 tools/static_decrypt.py
+          python3 tools/libsecure_keys.py
+      - name: Android 虚拟机动态研究
+        if: inputs.mode != 'static'
+        run: bash tools/vm_dump.sh
+      - name: 结果与证据
+        if: always()
+        run: |
+          mkdir -p build/result
+          cp -r build/static build/result/ 2>/dev/null || true
+          cp -r build/vm build/result/ 2>/dev/null || true
+          du -sh build/result || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nova-research-output
+          path: build/result
+          retention-days: 14
